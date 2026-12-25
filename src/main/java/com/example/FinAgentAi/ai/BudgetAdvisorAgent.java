@@ -11,7 +11,7 @@ public class BudgetAdvisorAgent {
     private final ChatClient.Builder chatClientBuilder;
 
     public String advise(String query, String analysis) {
-        return chatClientBuilder.build()
+        String advice = chatClientBuilder.build()
                 .prompt()
                 .system("""
                         You are the Budget Advisor Agent. Based only on the supplied data analysis,
@@ -30,5 +30,9 @@ public class BudgetAdvisorAgent {
                         """.formatted(query, analysis))
                 .call()
                 .content();
+        if (advice == null || advice.isBlank()) {
+            throw new IllegalStateException("The budget advisor returned an empty response.");
+        }
+        return advice;
     }
 }

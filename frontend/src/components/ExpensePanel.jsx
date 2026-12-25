@@ -3,6 +3,7 @@ import {
   Film,
   FileUp,
   HeartPulse,
+  Pencil,
   Plane,
   Plus,
   Receipt,
@@ -14,7 +15,7 @@ import {
   Upload,
   WandSparkles,
 } from 'lucide-react'
-import { addExpense, deleteExpense, uploadCsv } from '../services/api'
+import { addExpense, deleteExpense, updateExpense, uploadCsv } from '../services/api'
 
 const CATEGORIES = [
   'FOOD',
@@ -88,30 +89,102 @@ function normalizeUploadFeedback(result) {
   return result?.message ?? 'CSV processed successfully.'
 }
 
-export function ExpenseForm({ onRefresh, onError, onNotice }) {
-  const [form, setForm] = useState(EMPTY_FORM)
+function getExpenseForm(expense) {
+  if (!expense) return { ...EMPTY_FORM }
+  return {
+    title: expense.title ?? expense.name ?? '',
+    amount: String(expense.amount ?? ''),
+    category: String(expense.category ?? 'FOOD').toUpperCase(),
+    date: String(expense.expenseDate ?? expense.date ?? '').slice(0, 10),
+    description: expense.description ?? '',
+  }
+}
+
+export function ExpenseForm({
+  expenseToEdit,
+  onRefresh,
+  onError,
+  onNotice,
+  onRequireAuth,
+}) {
+  const [form, setForm] = useState(() => getExpenseForm(expenseToEdit))
   const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
 
   function updateField(event) {
     const { name, value } = event.target
     setForm((current) => ({ ...current, [name]: value }))
+    setFormError('')
   }
 
   async function handleSubmit(event) {
     event.preventDefault()
+    if (onRequireAuth && !onRequireAuth()) return
+    if (saving) return
+
+    const title = form.title.trim()
+    const amount = Number.parseFloat(form.amount)
+    const category = String(form.category ?? '').toUpperCase()
+    const expenseDate = form.date
+    const parsedDate = new Date(`${expenseDate}T00:00:00.000Z`)
+
+    if (!title) {
+      setFormError('Enter an expense title.')
+      return
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFormError('Enter an amount greater than zero.')
+      return
+    }
+    if (!CATEGORIES.includes(category)) {
+      setFormError('Choose a valid expense category.')
+      return
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate) ||
+      Number.isNaN(parsedDate.getTime()) ||
+      parsedDate.toISOString().slice(0, 10) !== expenseDate
+    ) {
+      setFormError('Enter a valid expense date.')
+      return
+    }
+
+    setFormError('')
     setSaving(true)
     onError('')
-    onNotice('')
     try {
-      await addExpense({
-        ...form,
-        amount: Number(form.amount),
-      })
+      const payload = {
+        title,
+        amount,
+        category,
+        expenseDate,
+        description: form.description?.trim() || '',
+      }
+      if (expenseToEdit) {
+        await updateExpense(
+          expenseToEdit.id ?? expenseToEdit.expenseId,
+          payload,
+        )
+      } else {
+        await addExpense(payload)
+      }
       setForm({ ...EMPTY_FORM, date: getTodayInputDate() })
-      onNotice?.('Expense added')
+      onNotice?.(
+        expenseToEdit
+          ? 'Expense updated successfully'
+          : 'Expense saved successfully',
+      )
       await onRefresh()
     } catch (error) {
-      onError(error.message)
+      const responseData = error?.response?.data
+      const errorMessage =
+        (typeof responseData === 'string' && responseData) ||
+        responseData?.message ||
+        responseData?.error ||
+        error?.message ||
+        'Unable to save the expense. Please try again.'
+      setFormError(errorMessage)
+      onError(errorMessage)
     } finally {
       setSaving(false)
     }
@@ -133,26 +206,29 @@ export function ExpenseForm({ onRefresh, onError, onNotice }) {
         </div>
       </div>
 
-      <div className="form-helper-row">
-        <button
-          className="sample-expense-button"
-          type="button"
-          onClick={() =>
-            setForm({
-              title: 'Coffee with friends',
-              amount: '320',
-              category: 'FOOD',
-              date: getTodayInputDate(),
-              description: 'Coffee and a snack',
-            })
-          }
-        >
-          <WandSparkles aria-hidden="true" />
-          Auto-fill sample
-        </button>
-      </div>
+      {!expenseToEdit && (
+        <div className="form-helper-row">
+          <button
+            className="sample-expense-button"
+            type="button"
+            onClick={() => {
+              setForm({
+                title: 'Coffee with friends',
+                amount: '320',
+                category: 'FOOD',
+                date: getTodayInputDate(),
+                description: 'Coffee and a snack',
+              })
+              setFormError('')
+            }}
+          >
+            <WandSparkles aria-hidden="true" />
+            Auto-fill sample
+          </button>
+        </div>
+      )}
 
-      <form onSubmit={handleSubmit}>
+      <form noValidate onSubmit={handleSubmit}>
         <div className="form-grid">
           <label className="field">
             <span className="field-label">Title</span>
@@ -218,10 +294,15 @@ export function ExpenseForm({ onRefresh, onError, onNotice }) {
             />
           </label>
         </div>
+        {formError && (
+          <p className="feedback feedback-error" role="alert" style={{ fontSize: '14px' }}>
+            {formError}
+          </p>
+        )}
         <div className="form-submit-row">
           <button className="primary-button" type="submit" disabled={saving}>
             {saving ? <span className="spinner" /> : <Plus />}
-            {saving ? 'Saving…' : 'Add expense'}
+            {saving ? 'Saving...' : expenseToEdit ? 'Update expense' : 'Add expense'}
           </button>
         </div>
       </form>
@@ -229,7 +310,7 @@ export function ExpenseForm({ onRefresh, onError, onNotice }) {
   )
 }
 
-export function CsvUploadCard({ onRefresh, onError, onNotice }) {
+export function CsvUploadCard({ onRefresh, onError, onNotice, onRequireAuth }) {
   const [file, setFile] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -237,6 +318,7 @@ export function CsvUploadCard({ onRefresh, onError, onNotice }) {
   const [dragActive, setDragActive] = useState(false)
 
   function selectFile(selectedFile) {
+    if (onRequireAuth && !onRequireAuth()) return
     if (!selectedFile) return
     if (!selectedFile.name.toLowerCase().endsWith('.csv')) {
       setFile(null)
@@ -250,6 +332,7 @@ export function CsvUploadCard({ onRefresh, onError, onNotice }) {
   }
 
   async function handleUpload() {
+    if (onRequireAuth && !onRequireAuth()) return
     if (!file) return
     setUploading(true)
     setFeedback('')
@@ -312,7 +395,13 @@ export function CsvUploadCard({ onRefresh, onError, onNotice }) {
             <p className="upload-hint">Bank statement · CSV file</p>
           </div>
         </div>
-        <label className="secondary-button" htmlFor="csv-upload">
+        <label
+          className="secondary-button"
+          htmlFor="csv-upload"
+          onClick={(event) => {
+            if (onRequireAuth && !onRequireAuth()) event.preventDefault()
+          }}
+        >
           <Upload />
           Browse files
         </label>
@@ -360,11 +449,13 @@ export function ExpensesTable({
   maxRows,
   title = 'Recent expenses',
   action,
+  onEdit,
   showActions = true,
   showHeading = true,
   emptyTitle = 'No transactions yet',
   emptyCopy = 'Add an expense or import a statement to get started.',
   onNotice,
+  onRequireAuth,
 }) {
   const [deletingId, setDeletingId] = useState(null)
   const headingId = useId()
@@ -372,6 +463,7 @@ export function ExpensesTable({
     maxRows === undefined ? expenses : expenses.slice(0, maxRows)
 
   async function handleDelete(id) {
+    if (onRequireAuth && !onRequireAuth()) return
     setDeletingId(id)
     onError('')
     try {
@@ -481,6 +573,19 @@ export function ExpensesTable({
                     </td>
                     {showActions && (
                       <td>
+                        <div className="transaction-row-actions">
+                          {onEdit && (
+                            <button
+                              className="delete-button edit-button"
+                              type="button"
+                              onClick={() => onEdit(expense)}
+                              disabled={id === undefined || deletingId === id}
+                              aria-label={`Edit ${expense.title ?? 'expense'}`}
+                              title={id === undefined ? 'Expense has no identifier' : 'Edit expense'}
+                            >
+                              <Pencil />
+                            </button>
+                          )}
                         <button
                           className="delete-button"
                           type="button"
@@ -491,6 +596,7 @@ export function ExpensesTable({
                         >
                           {deletingId === id ? <span className="spinner" /> : <Trash2 />}
                         </button>
+                        </div>
                       </td>
                     )}
                   </tr>

@@ -36,17 +36,14 @@ k6 load-test summary: **0% error rate across 4,114 requests at 100 VUs**.
 
 Requirements: Java 21, Maven 3.9+, and a PostgreSQL database.
 
-Set the connection values and Gemini API key in your shell:
+Configure the repository-root `.env` file (a safe template is available at `.env.example`):
 
 ```bash
-export SPRING_DATASOURCE_URL='jdbc:postgresql://localhost:5432/finagentai'
-export SPRING_DATASOURCE_USERNAME='postgres'
-export SPRING_DATASOURCE_PASSWORD='<your-local-database-password>'
-export GEMINI_API_KEY='<your-gemini-api-key>'
+cp .env.example .env
 ./mvnw spring-boot:run
 ```
 
-The API listens on `http://localhost:8080`. `application.properties` provides a local JDBC URL and username; the database password and Gemini key have non-secret fallbacks, but real credentials should be supplied through environment variables.
+Set `SPRING_DATASOURCE_*`, `GEMINI_API_KEY`, `JWT_SECRET`, and `FRONTEND_URL` in `.env`. The API listens on `http://localhost:8080`. Real credentials should not be committed.
 
 ### Frontend
 
@@ -55,7 +52,8 @@ Requirements: Node.js 20+ and npm.
 ```bash
 cd frontend
 npm install
-VITE_API_BASE_URL=http://localhost:8080/api npm run dev
+cp .env.example .env
+npm run dev
 ```
 
 Vite serves the frontend on `http://localhost:5173`. `VITE_API_BASE_URL` is optional and defaults to `http://localhost:8080/api`.

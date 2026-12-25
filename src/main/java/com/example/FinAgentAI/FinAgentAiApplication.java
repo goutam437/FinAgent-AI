@@ -13,6 +13,6 @@ public class FinAgentAiApplication {
 	public static void main(String[] args) {
 		SpringApplication.run(FinAgentAiApplication.class, args);
 
-	}
+	} 	
 
 }

@@ -6,6 +6,8 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { analyzeFinances } from '../services/api'
 
 const QUICK_PROMPTS = [
@@ -15,9 +17,8 @@ const QUICK_PROMPTS = [
 ]
 
 const ANALYSIS_STEPS = [
-  { title: 'Data Analysis', description: 'Reviewing your spending patterns' },
-  { title: 'Budget Planning', description: 'Finding practical ways to balance your budget' },
-  { title: 'Final Recommendation', description: 'Preparing clear, personalized next steps' },
+  { title: 'Data Analyst', description: 'Reviewing your spending patterns' },
+  { title: 'Budget Advisor', description: 'Preparing practical recommendations' },
 ]
 
 function pickText(value) {
@@ -40,12 +41,14 @@ function normalizeAnalysis(result) {
           return { name: step, detail: '', key: `${step}-${index}` }
         }
         return {
+          step: step.step,
           name:
             step.agentName ??
             step.agent ??
             step.name ??
             step.step ??
             `Agent ${index + 1}`,
+          input: pickText(step.input),
           detail: pickText(
             step.message ??
               step.description ??
@@ -59,6 +62,7 @@ function normalizeAnalysis(result) {
     : []
 
   const advice =
+    result?.finalAnswer ??
     result?.finalAdvice ??
     result?.advice ??
     result?.recommendation ??
@@ -70,11 +74,12 @@ function normalizeAnalysis(result) {
   return { logs, advice: pickText(advice) }
 }
 
-export function AdvisorPanel({ onError }) {
+export function AdvisorPanel({ onError, onRequireAuth }) {
   const [query, setQuery] = useState('')
   const [analysis, setAnalysis] = useState(null)
   const [loading, setLoading] = useState(false)
   const [activeStep, setActiveStep] = useState(0)
+  const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
     if (!loading) return undefined
@@ -84,33 +89,45 @@ export function AdvisorPanel({ onError }) {
     return () => window.clearInterval(timer)
   }, [loading])
 
-  async function submitQuery(event) {
-    event.preventDefault()
-    const cleanQuery = query.trim()
+  async function runAnalysis(queryValue) {
+    const cleanQuery = queryValue.trim()
     if (!cleanQuery || loading) return
+    if (onRequireAuth && !onRequireAuth()) return
     setLoading(true)
     setActiveStep(0)
+    setAnalysis(null)
+    setErrorMessage('')
     onError('')
-    const startedAt = Date.now()
     try {
       const result = await analyzeFinances(cleanQuery)
-      const elapsed = Date.now() - startedAt
-      const minimumProgressTime = 2550
-      if (elapsed < minimumProgressTime) {
-        await new Promise((resolve) => {
-          window.setTimeout(resolve, minimumProgressTime - elapsed)
-        })
-      }
       setAnalysis(normalizeAnalysis(result))
     } catch (error) {
-      onError(error.message)
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.error ||
+        error?.message ||
+        'Unable to analyze finances. Please try again.'
+      setErrorMessage(message)
+      onError(message)
     } finally {
       setLoading(false)
     }
   }
 
-  function setPrompt(prompt) {
-    setQuery(prompt)
+  function submitQuery(event) {
+    event.preventDefault()
+    void runAnalysis(query)
+  }
+
+  function handleQueryKeyDown(event) {
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault()
+      event.currentTarget.form?.requestSubmit()
+    }
   }
 
   return (
@@ -122,14 +139,14 @@ export function AdvisorPanel({ onError }) {
           </span>
           <div>
             <h2 className="panel-title" id="advisor-heading">
-              AI financial advisor
+              Financial analysis workspace
             </h2>
             <p className="panel-description">
               Thoughtful guidance shaped around your everyday spending.
             </p>
           </div>
         </div>
-        <span className="eyebrow-pill">Here to help</span>
+        <span className="eyebrow-pill">Personalized guidance</span>
       </div>
 
       <div className="advisor-layout">
@@ -143,23 +160,40 @@ export function AdvisorPanel({ onError }) {
               className="field-control ai-textarea"
               id="advisor-query"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setErrorMessage('')
+              }}
+              onKeyDown={handleQueryKeyDown}
               placeholder="Ask anything about your spending, savings, or budget…"
               maxLength={1200}
               required
             />
             <button className="primary-button ai-submit" type="submit" disabled={loading || !query.trim()}>
               {loading ? <span className="spinner" /> : <Send />}
-              {loading ? 'Thinking…' : 'Ask advisor'}
+              {loading ? 'Analyzing…' : 'Analyze Finances'}
             </button>
           </form>
+          {errorMessage && (
+            <p
+              className="feedback feedback-error"
+              role="alert"
+              style={{ fontSize: '15px' }}
+            >
+              {errorMessage}
+            </p>
+          )}
           <div className="quick-prompts" aria-label="Suggested questions">
             {QUICK_PROMPTS.map((prompt) => (
               <button
                 className="quick-prompt"
                 key={prompt}
                 type="button"
-                onClick={() => setPrompt(prompt)}
+                disabled={loading}
+                onClick={() => {
+                  setQuery(prompt)
+                  void runAnalysis(prompt)
+                }}
               >
                 {prompt}
               </button>
@@ -181,12 +215,14 @@ export function AdvisorPanel({ onError }) {
           </div>
 
           <div className="pipeline">
-            {ANALYSIS_STEPS.map((step, index) => {
+            {(analysis?.logs.length ? analysis.logs : ANALYSIS_STEPS).map((step, index) => {
               const log = analysis?.logs[index]
-              const isComplete = Boolean(analysis) || (loading && index < activeStep)
+              const isComplete = log
+                ? true
+                : Boolean(analysis) || (loading && index < activeStep)
               const isActive = loading && index === activeStep
               return (
-                <div className="pipeline-step" key={step.title}>
+                <div className="pipeline-step" key={log?.key ?? step.title}>
                   <span
                     className={[
                       'step-node',
@@ -199,16 +235,16 @@ export function AdvisorPanel({ onError }) {
                     {isComplete ? <Check /> : index + 1}
                   </span>
                   <div className="step-copy">
-                    <p className="step-name">{step.title}</p>
+                    <p className="step-name">
+                      {log ? `Step ${log.step ?? index + 1}: ${log.name}` : step.title}
+                    </p>
                     <p className="step-detail">
                       {loading && isActive
-                        ? [
-                            'Step 1: Supervisor routing query...',
-                            'Step 2: Data Analyst scanning transactions...',
-                            'Step 3: Budget Advisor drafting recommendations...',
-                          ][index]
+                        ? step.description
                         : isComplete
-                          ? log?.detail || 'Complete'
+                          ? log
+                            ? `${log.input ? `Input: ${log.input}\n` : ''}Output: ${log.detail}`
+                            : 'Complete'
                           : step.description}
                     </p>
                   </div>
@@ -244,7 +280,20 @@ export function AdvisorPanel({ onError }) {
                 <Lightbulb aria-hidden="true" />
                 <p className="advisory-title">Personalized insight</p>
               </div>
-              <p className="advisory-content">{analysis.advice}</p>
+              <div className="advisory-content">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    table: ({ children }) => (
+                      <div className="advisory-table-wrap">
+                        <table>{children}</table>
+                      </div>
+                    ),
+                  }}
+                >
+                  {analysis.advice}
+                </ReactMarkdown>
+              </div>
             </div>
           ) : (
             <div className="advisor-empty">

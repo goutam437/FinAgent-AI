@@ -5,6 +5,7 @@ import com.example.FinAgentAi.model.Category;
 import com.example.FinAgentAi.model.Expense;
 import com.example.FinAgentAi.repository.CategorySpending;
 import com.example.FinAgentAi.repository.ExpenseRepository;
+import com.example.FinAgentAi.security.CurrentUserService;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
 import com.opencsv.exceptions.CsvValidationException;
@@ -29,9 +30,11 @@ import java.util.Set;
 public class ExpenseService {
 
     private final ExpenseRepository expenseRepository;
+    private final CurrentUserService currentUserService;
 
     public Expense createExpense(Expense expense) {
         expense.setId(null);
+        expense.setUser(currentUserService.getRequiredUser());
         return expenseRepository.save(expense);
     }
 
@@ -43,20 +46,23 @@ public class ExpenseService {
             throw new IllegalArgumentException("endDate must be on or after startDate.");
         }
 
+        Long userId = currentUserService.getRequiredUser().getId();
         if (category != null && startDate != null) {
-            return expenseRepository.findByCategoryAndExpenseDateBetween(category, startDate, endDate);
+            return expenseRepository.findByUser_IdAndCategoryAndExpenseDateBetween(
+                    userId, category, startDate, endDate);
         }
         if (category != null) {
-            return expenseRepository.findByCategory(category);
+            return expenseRepository.findByUser_IdAndCategory(userId, category);
         }
         if (startDate != null) {
-            return expenseRepository.findByExpenseDateBetween(startDate, endDate);
+            return expenseRepository.findByUser_IdAndExpenseDateBetween(userId, startDate, endDate);
         }
-        return expenseRepository.findAll();
+        return expenseRepository.findAllByUser_Id(userId);
     }
 
     public Expense getExpense(Long id) {
-        return expenseRepository.findById(id)
+        Long userId = currentUserService.getRequiredUser().getId();
+        return expenseRepository.findByIdAndUser_Id(id, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Expense not found with id: " + id));
     }
 
@@ -77,8 +83,9 @@ public class ExpenseService {
     }
 
     public ExpenseSummary getSummary() {
-        return new ExpenseSummary(expenseRepository.findTotalSpending(),
-                expenseRepository.findCategoryWiseSpending());
+        Long userId = currentUserService.getRequiredUser().getId();
+        return new ExpenseSummary(expenseRepository.findTotalSpendingByUserId(userId),
+                expenseRepository.findCategoryWiseSpendingByUserId(userId));
     }
 
     @Transactional
@@ -88,6 +95,7 @@ public class ExpenseService {
         }
 
         List<Expense> validExpenses = new ArrayList<>();
+        var user = currentUserService.getRequiredUser();
         List<String> errors = new ArrayList<>();
         int rejectedCount = 0;
         int lineNumber = 1;
@@ -128,7 +136,9 @@ public class ExpenseService {
                 }
 
                 try {
-                    validExpenses.add(parseExpenseRow(row, columnIndexes));
+                    Expense expense = parseExpenseRow(row, columnIndexes);
+                    expense.setUser(user);
+                    validExpenses.add(expense);
                 } catch (IllegalArgumentException exception) {
                     rejectedCount++;
                     errors.add("Line " + lineNumber + ": " + exception.getMessage());

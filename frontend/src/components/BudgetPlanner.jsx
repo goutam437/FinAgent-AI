@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import {
+  AlertCircle,
   Film,
   HeartPulse,
   Plane,
   Receipt,
   Shapes,
   ShoppingBag,
-  Sparkles,
+  FileText,
+  WandSparkles,
   Utensils,
 } from 'lucide-react'
+import { analyzeFinances } from '../services/api'
 
 const STORAGE_KEY = 'finagent-monthly-budgets'
 const CATEGORIES = [
@@ -20,18 +23,40 @@ const CATEGORIES = [
   { id: 'HEALTH', label: 'Health', icon: HeartPulse },
   { id: 'OTHER', label: 'Other', icon: Shapes },
 ]
+const DEFAULT_BUDGETS = {
+  FOOD: 12000,
+  TRAVEL: 6000,
+  SHOPPING: 8000,
+  BILLS: 15000,
+  ENTERTAINMENT: 5000,
+  HEALTH: 5000,
+  OTHER: 5000,
+}
+const BUDGET_ADVISORY_QUERY =
+  'Give me a category-wise monthly budget plan and saving recommendations based on my spending.'
 
 function readStoredBudgets() {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY)
-    if (!saved) return { budgets: {}, error: '' }
+    if (!saved) return { budgets: { ...DEFAULT_BUDGETS }, error: '' }
     const parsed = JSON.parse(saved)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { budgets: {}, error: 'Your saved budget settings could not be read.' }
+      return {
+        budgets: { ...DEFAULT_BUDGETS },
+        error: 'Your saved budget settings could not be read. Defaults were restored.',
+      }
     }
-    return { budgets: parsed, error: '' }
+    const merged = { ...DEFAULT_BUDGETS }
+    CATEGORIES.forEach(({ id }) => {
+      const amount = Number(parsed[id])
+      if (Number.isFinite(amount) && amount >= 0) merged[id] = amount
+    })
+    return { budgets: merged, error: '' }
   } catch {
-    return { budgets: {}, error: 'Your saved budget settings could not be read.' }
+    return {
+      budgets: { ...DEFAULT_BUDGETS },
+      error: 'Your saved budget settings could not be read. Defaults were restored.',
+    }
   }
 }
 
@@ -49,17 +74,37 @@ function getCurrentMonthKey() {
 }
 
 function getProgressState(spent, budget) {
-  if (!budget) return { label: 'Set a monthly limit', tone: 'unset' }
+  if (!budget) return { label: 'Limit not set', tone: 'unset', percentage: 0 }
   const ratio = spent / budget
-  if (ratio >= 1) return { label: 'Over budget', tone: 'over' }
-  if (ratio >= 0.75) return { label: 'Near your limit', tone: 'near' }
-  return { label: 'On track', tone: 'track' }
+  const percentage = ratio * 100
+  if (ratio >= 1) return { label: 'Over budget', tone: 'over', percentage }
+  if (ratio >= 0.75) return { label: 'Near limit', tone: 'near', percentage }
+  return { label: 'On track', tone: 'track', percentage }
 }
 
-export function BudgetPlanner({ expenses, loading }) {
+function normalizeAdvisory(result) {
+  if (typeof result === 'string') return result
+  const report =
+    result?.finalAnswer ??
+    result?.finalAdvice ??
+    result?.advice ??
+    result?.recommendation ??
+    result?.response ??
+    result?.analysis ??
+    result?.result ??
+    result?.message
+  if (typeof report === 'string') return report
+  if (report) return JSON.stringify(report, null, 2)
+  return 'No budget recommendation was returned. Please try again.'
+}
+
+export function BudgetPlanner({ expenses, loading, onRequireAuth }) {
   const [stored] = useState(readStoredBudgets)
   const [budgets, setBudgets] = useState(stored.budgets)
   const [saveMessage, setSaveMessage] = useState(stored.error)
+  const [advisory, setAdvisory] = useState('')
+  const [advisoryError, setAdvisoryError] = useState('')
+  const [generating, setGenerating] = useState(false)
   const monthKey = getCurrentMonthKey()
   const currentMonthLabel = new Intl.DateTimeFormat('en-US', {
     month: 'long',
@@ -67,7 +112,8 @@ export function BudgetPlanner({ expenses, loading }) {
   }).format(new Date())
 
   function amountForCategory(category) {
-    return expenses.reduce((total, expense) => {
+    const expenseList = Array.isArray(expenses) ? expenses : []
+    return expenseList.reduce((total, expense) => {
       const date = String(expense.date ?? expense.expenseDate ?? '')
       const sameMonth = date.startsWith(monthKey)
       const sameCategory =
@@ -94,14 +140,33 @@ export function BudgetPlanner({ expenses, loading }) {
     }
   }
 
+  async function generateBudgetPlan() {
+    if (onRequireAuth && !onRequireAuth()) return
+    setGenerating(true)
+    setAdvisoryError('')
+    try {
+      const result = await analyzeFinances(BUDGET_ADVISORY_QUERY)
+      setAdvisory(normalizeAdvisory(result))
+    } catch (error) {
+      setAdvisoryError(
+        error?.message ||
+          'The budget plan could not be generated. Please try again in a moment.',
+      )
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   const budgetTotal = CATEGORIES.reduce(
     (total, category) => total + (Number(budgets[category.id]) || 0),
     0,
   )
-  const spentTotal = expenses.reduce((total, expense) => {
+  const safeExpenses = Array.isArray(expenses) ? expenses : []
+  const spentTotal = safeExpenses.reduce((total, expense) => {
     const date = String(expense.date ?? expense.expenseDate ?? '')
     return date.startsWith(monthKey) ? total + Number(expense.amount || 0) : total
   }, 0)
+  const remainingAllowance = budgetTotal - spentTotal
 
   return (
     <div className="budget-page">
@@ -116,24 +181,30 @@ export function BudgetPlanner({ expenses, loading }) {
         <span className="period-label">{currentMonthLabel}</span>
       </div>
 
-      <section className="surface budget-overview-card">
-        <div className="budget-overview-icon" aria-hidden="true">
-          <Sparkles />
-        </div>
-        <div className="budget-overview-copy">
-          <p className="budget-overview-title">Your monthly plan</p>
-          <p className="budget-overview-subtitle">
-            Budgets are saved on this device. Spending updates from your transactions.
-          </p>
-        </div>
-        <div className="budget-overview-stat">
-          <span>Total planned</span>
-          <strong>{formatCurrency(budgetTotal)}</strong>
-        </div>
-        <div className="budget-overview-stat">
-          <span>Spent this month</span>
-          <strong>{loading ? 'Updating…' : formatCurrency(spentTotal)}</strong>
-        </div>
+      <section className="budget-summary-strip" aria-label="Monthly budget summary">
+        <article className="surface budget-summary-card">
+          <span className="budget-summary-label">Total monthly budget</span>
+          <strong className="budget-summary-value">{formatCurrency(budgetTotal)}</strong>
+          <p>Configured category limits</p>
+        </article>
+        <article className="surface budget-summary-card">
+          <span className="budget-summary-label">Spent this month</span>
+          <strong className="budget-summary-value">
+            {loading ? 'Updating…' : formatCurrency(spentTotal)}
+          </strong>
+          <p>{currentMonthLabel}</p>
+        </article>
+        <article
+          className={`surface budget-summary-card ${
+            remainingAllowance >= 0 ? 'budget-summary-positive' : 'budget-summary-negative'
+          }`}
+        >
+          <span className="budget-summary-label">Remaining safe allowance</span>
+          <strong className="budget-summary-value">
+            {loading ? 'Updating…' : formatCurrency(remainingAllowance)}
+          </strong>
+          <p>{remainingAllowance >= 0 ? 'Available to spend' : 'Over the configured budget'}</p>
+        </article>
       </section>
 
       {saveMessage && (
@@ -148,6 +219,7 @@ export function BudgetPlanner({ expenses, loading }) {
           const spent = loading ? null : amountForCategory(id)
           const ratio = budget > 0 ? spent / budget : 0
           const state = getProgressState(spent ?? 0, budget)
+          const percentage = state.percentage
           return (
             <article className="surface budget-card" key={id}>
               <div className="budget-card-heading">
@@ -156,7 +228,7 @@ export function BudgetPlanner({ expenses, loading }) {
                 </span>
                 <div className="budget-category-copy">
                   <h3>{label}</h3>
-                  <span>{id.charAt(0) + id.slice(1).toLowerCase()}</span>
+                  <span>{id.charAt(0) + id.slice(1).toLowerCase()} category</span>
                 </div>
                 <span className={`budget-status budget-status-${state.tone}`}>
                   <span />
@@ -165,8 +237,14 @@ export function BudgetPlanner({ expenses, loading }) {
               </div>
 
               <div className="budget-progress-labels">
-                <span>{loading ? 'Updating…' : `Spent ${formatCurrency(spent)}`}</span>
-                <span>{loading ? '—' : budget > 0 ? `${Math.round(ratio * 100)}%` : '—'}</span>
+                <span>
+                  {loading
+                    ? 'Updating…'
+                    : `${formatCurrency(spent)} / ${formatCurrency(budget)}`}
+                </span>
+                <span className="budget-percentage">
+                  {loading ? '—' : budget > 0 ? `${percentage.toFixed(1)}%` : '0.0%'}
+                </span>
               </div>
               <div
                 className={`budget-progress-track budget-progress-${state.tone}`}
@@ -202,6 +280,49 @@ export function BudgetPlanner({ expenses, loading }) {
           )
         })}
       </div>
+
+      <section className="surface budget-advisory-card" aria-labelledby="budget-advisory-title">
+        <div className="budget-advisory-heading">
+          <span className="budget-advisory-icon" aria-hidden="true">
+            <FileText />
+          </span>
+          <div>
+            <p className="budget-advisory-kicker">Executive budget report</p>
+            <h3 id="budget-advisory-title">AI Budget Advisory</h3>
+          </div>
+        </div>
+
+        <button
+          className="primary-button budget-advisory-button"
+          type="button"
+          onClick={generateBudgetPlan}
+          disabled={generating}
+        >
+          {generating ? (
+            <span className="spinner" />
+          ) : (
+            <WandSparkles aria-hidden="true" />
+          )}
+          {generating ? 'Generating plan…' : 'Generate AI Budget Plan'}
+        </button>
+
+        {advisoryError && (
+          <p className="budget-advisory-error" role="alert">
+            <AlertCircle aria-hidden="true" />
+            {advisoryError}
+          </p>
+        )}
+        {advisory && (
+          <div className="budget-advisory-report" aria-live="polite">
+            <p>{advisory}</p>
+          </div>
+        )}
+        {!advisory && !advisoryError && (
+          <p className="budget-advisory-empty">
+            Generate a category-wise plan based on your current spending and configured limits.
+          </p>
+        )}
+      </section>
     </div>
   )
 }

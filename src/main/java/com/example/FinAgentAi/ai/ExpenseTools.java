@@ -4,6 +4,7 @@ import com.example.FinAgentAi.model.Category;
 import com.example.FinAgentAi.model.Expense;
 import com.example.FinAgentAi.repository.CategorySpending;
 import com.example.FinAgentAi.repository.ExpenseRepository;
+import com.example.FinAgentAi.security.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -19,17 +20,19 @@ import java.util.Locale;
 public class ExpenseTools {
 
     private final ExpenseRepository expenseRepository;
+    private final CurrentUserService currentUserService;
 
     @Tool(description = "Fetch all recorded expenses.")
     public List<Expense> getAllExpenses() {
-        return expenseRepository.findAll();
+        return expenseRepository.findAllByUser_Id(currentUserService.getRequiredUser().getId());
     }
 
     @Tool(description = "Fetch expenses for one category.")
     public List<Expense> getExpensesByCategory(
             @ToolParam(description = "Category name, such as FOOD or TRAVEL") String category
     ) {
-        return expenseRepository.findByCategory(parseCategory(category));
+        return expenseRepository.findByUser_IdAndCategory(
+                currentUserService.getRequiredUser().getId(), parseCategory(category));
     }
 
     @Tool(description = "Fetch expenses between two inclusive dates.")
@@ -42,12 +45,13 @@ public class ExpenseTools {
         if (end.isBefore(start)) {
             throw new IllegalArgumentException("endDate must be on or after startDate.");
         }
-        return expenseRepository.findByExpenseDateBetween(start, end);
+        return expenseRepository.findByUser_IdAndExpenseDateBetween(
+                currentUserService.getRequiredUser().getId(), start, end);
     }
 
     @Tool(description = "Calculate the total amount spent across all recorded expenses.")
     public Double getTotalSpending() {
-        return expenseRepository.findTotalSpending();
+        return expenseRepository.findTotalSpendingByUserId(currentUserService.getRequiredUser().getId());
     }
 
     @Tool(description = """
@@ -55,12 +59,13 @@ public class ExpenseTools {
             An unusual expense is more than twice the average amount of all recorded expenses.
             """)
     public SpendingInsights getTopSpendingCategoriesAndAnomalies() {
-        List<CategorySpending> topCategories = expenseRepository.findCategoryWiseSpending().stream()
+        Long userId = currentUserService.getRequiredUser().getId();
+        List<CategorySpending> topCategories = expenseRepository.findCategoryWiseSpendingByUserId(userId).stream()
                 .sorted(Comparator.comparing(CategorySpending::getTotalSpending).reversed())
                 .limit(3)
                 .toList();
 
-        List<Expense> expenses = expenseRepository.findAll();
+        List<Expense> expenses = expenseRepository.findAllByUser_Id(userId);
         double average = expenses.stream().mapToDouble(Expense::getAmount).average().orElse(0);
         List<Expense> anomalies = expenses.stream()
                 .filter(expense -> average > 0 && expense.getAmount() > average * 2)

@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   PiggyBank,
@@ -28,7 +29,14 @@ export function Sidebar({
   onToggleCollapse,
   mobileOpen,
   onClose,
+  user,
+  onLogout,
 }) {
+  const avatarLabel =
+    user?.fullName?.trim()?.charAt(0).toUpperCase() ||
+    user?.email?.charAt(0).toUpperCase() ||
+    'U'
+
   return (
     <>
       {mobileOpen && (
@@ -98,8 +106,8 @@ export function Sidebar({
             <Sparkles />
           </span>
           <span className="sidebar-ai-copy">
-            <span className="sidebar-ai-title">Your money, made clearer.</span>
-            <span className="sidebar-ai-subtitle">Insights powered by your AI team.</span>
+            <span className="sidebar-ai-title">Your financial overview</span>
+            <span className="sidebar-ai-subtitle">Clear insights for better decisions.</span>
           </span>
         </div>
         <button
@@ -113,6 +121,33 @@ export function Sidebar({
           <span>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
           <ChevronLeft className="sidebar-collapse-chevron" />
         </button>
+        {user && (
+          <div className="sidebar-account bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 dark:!bg-slate-800/80 dark:!border-slate-700/80 dark:!text-slate-100">
+            <div className="sidebar-account-profile" title={user.email}>
+              <span className="sidebar-account-avatar" aria-hidden="true">
+                {avatarLabel}
+              </span>
+              <span className="sidebar-account-copy">
+                <span className="sidebar-account-name dark:text-slate-100 dark:!text-slate-100">
+                  {user.fullName || 'Account'}
+                </span>
+                <span className="sidebar-account-email dark:text-slate-400 dark:!text-slate-400">
+                  {user.email}
+                </span>
+              </span>
+            </div>
+            <button
+              className="sidebar-logout text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 dark:!text-slate-300 dark:hover:!bg-rose-500/15 dark:hover:!text-rose-400"
+              type="button"
+              onClick={onLogout}
+              aria-label="Log out"
+              title={collapsed ? 'Log out' : undefined}
+            >
+              <LogOut aria-hidden="true" />
+              <span>Log out</span>
+            </button>
+          </div>
+        )}
         <div className="sidebar-footer">
           <span className="sidebar-footer-dot" />
           <span className="sidebar-footer-copy">Your finances, in one place</span>
